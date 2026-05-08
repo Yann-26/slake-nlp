@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.Python
+venv/
+env/
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Docker
+docker-compose.override.yml
+.docker/
+
+# Data (will be mounted as volumes)
+data/vector_store/
+data/experiments/
+
+# Notebooks
+notebooks/
+*.ipynb
+
+# Tests
+tests/
+test_*.py
+
+# Documentation
+docs/
+*.md

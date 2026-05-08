@@ -1,0 +1,65 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# --- Environments ---
+.env
+.venv
+venv/
+ENV/
+
+# --- Jupyter Notebooks ---
+.ipynb_checkpoints
+*/.ipynb_checkpoints/*
+
+# --- Project Specific: Data & Models ---
+# Ignore large binary files and raw datasets
+data/raw/*
+data/processed/*
+data/vector_store/*.bin
+data/vector_store/*.pkl
+data/models/
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+
+# --- Project Specific: Experiments ---
+# Ignore generated plots and result JSONs from runs
+data/experiments/*.png
+data/experiments/*.json
+
+# --- Logs ---
+logs/
+*.log
+
+# --- Docker ---
+.docker/
+
+# --- IDEs & OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# --- Kafka / Local Services ---
+# If you run Kafka/Zookeeper data locally
+*kafka-logs/
+*zookeeper-data/

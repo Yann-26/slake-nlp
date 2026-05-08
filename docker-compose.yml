@@ -1,0 +1,242 @@
+# ============================================
+# S-LakeNLP - Streaming Lakehouse with Embedded NLP
+# Docker Compose Configuration
+# ============================================
+
+services:
+  # ==========================================
+  # 1. ZOOKEEPER - Kafka Coordination Service
+  # ==========================================
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: slakenlp-zookeeper
+    hostname: zookeeper
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      ZOOKEEPER_SYNC_LIMIT: 5
+      ZOOKEEPER_INIT_LIMIT: 10
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - slakenlp-network
+    volumes:
+      - zookeeper-data:/var/lib/zookeeper/data
+      - zookeeper-log:/var/lib/zookeeper/log
+
+  # ==========================================
+  # 2. KAFKA - Streaming Platform
+  # ==========================================
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: slakenlp-kafka
+    hostname: kafka
+    ports:
+      - "9092:9092"
+      - "9101:9101"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:9101
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 3
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - slakenlp-network
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+  # ==========================================
+  # 3. KAFKA TOPIC INITIALIZER
+  # Creates required topics on startup
+  # ==========================================
+  kafka-init:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: slakenlp-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: |
+      /bin/bash -c "
+      echo 'Waiting for Kafka to be ready...'
+      cub kafka-ready -b kafka:9092 1 30
+      
+      echo 'Creating topics...'
+      
+      kafka-topics --create --if-not-exists \
+        --topic stock_prices \
+        --bootstrap-server kafka:9092 \
+        --partitions 3 \
+        --replication-factor 1
+      
+      kafka-topics --create --if-not-exists \
+        --topic financial_news \
+        --bootstrap-server kafka:9092 \
+        --partitions 3 \
+        --replication-factor 1
+      
+      kafka-topics --create --if-not-exists \
+        --topic enriched_news \
+        --bootstrap-server kafka:9092 \
+        --partitions 3 \
+        --replication-factor 1
+      
+      echo 'Listing topics:'
+      kafka-topics --list --bootstrap-server kafka:9092
+      
+      echo 'Topic initialization complete!'
+      "
+    networks:
+      - slakenlp-network
+
+  # ==========================================
+  # 4. STOCK PRODUCER
+  # Streams real-time stock prices
+  # ==========================================
+  stock-producer:
+    build:
+      context: .
+      dockerfile: docker/stock-producer/Dockerfile
+    container_name: slakenlp-stock-producer
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      PRODUCER_SYMBOLS: AAPL,MSFT,GOOGL
+      PRODUCER_INTERVAL: 2
+    restart: unless-stopped
+    networks:
+      - slakenlp-network
+
+  # ==========================================
+  # 5. NEWS PRODUCER
+  # Streams financial news headlines
+  # ==========================================
+  news-producer:
+    build:
+      context: .
+      dockerfile: docker/news-producer/Dockerfile
+    container_name: slakenlp-news-producer
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      NEWS_CYCLE_INTERVAL_MIN: 0.5
+      NEWS_CYCLE_INTERVAL_MAX: 2.0
+    restart: unless-stopped
+    networks:
+      - slakenlp-network
+
+  # ==========================================
+  # 6. NLP PROCESSOR
+  # FinBERT sentiment + MiniLM embeddings
+  # ==========================================
+  nlp-processor:
+    build:
+      context: .
+      dockerfile: docker/nlp-processor/Dockerfile
+    container_name: slakenlp-nlp-processor
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      NLP_CONSUMER_GROUP: nlp-processor-group
+      NLP_MODEL_SENTIMENT: ProsusAI/finbert
+      NLP_MODEL_EMBEDDING: all-MiniLM-L6-v2
+    restart: unless-stopped
+    networks:
+      - slakenlp-network
+    volumes:
+      - nlp-models:/root/.cache/huggingface
+
+  # ==========================================
+  # 7. VECTOR STORE
+  # FAISS index consumer and semantic search
+  # ==========================================
+  vector-store:
+    build:
+      context: .
+      dockerfile: docker/vector-store/Dockerfile
+    container_name: slakenlp-vector-store
+    depends_on:
+      nlp-processor:
+        condition: service_started
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      VECTOR_CONSUMER_GROUP: vector-store-group
+      VECTOR_DIMENSION: 384
+      VECTOR_SAVE_PATH: /app/data/vector_store
+    restart: unless-stopped
+    networks:
+      - slakenlp-network
+    volumes:
+      - vector-store-data:/app/data/vector_store
+
+  # ==========================================
+  # 8. DASHBOARD
+  # Streamlit real-time analytics
+  # ==========================================
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/dashboard/Dockerfile
+    container_name: slakenlp-dashboard
+    depends_on:
+      - vector-store
+      - nlp-processor
+    ports:
+      - "8501:8501"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      DASHBOARD_PORT: 8501
+      VECTOR_STORE_PATH: /app/data/vector_store
+    restart: unless-stopped
+    networks:
+      - slakenlp-network
+    volumes:
+      - vector-store-data:/app/data/vector_store:ro
+
+# ==========================================
+# NETWORKS
+# ==========================================
+networks:
+  slakenlp-network:
+    driver: bridge
+    name: slakenlp-network
+
+# ==========================================
+# VOLUMES
+# ==========================================
+volumes:
+  zookeeper-data:
+    name: slakenlp-zookeeper-data
+  zookeeper-log:
+    name: slakenlp-zookeeper-log
+  kafka-data:
+    name: slakenlp-kafka-data
+  nlp-models:
+    name: slakenlp-nlp-models
+  vector-store-data:
+    name: slakenlp-vector-store-data
